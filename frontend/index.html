@@ -1,0 +1,941 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Logo Processor — CV Transformation Studio</title>
+  <meta name="description" content="Upload a logo and instantly receive silhouette, border, and grayscale variants via email. Powered by OpenCV + FastAPI." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    /* ─── Design Tokens ─────────────────────────────────────────── */
+    :root {
+      --bg-base:        #0a0b0f;
+      --bg-surface:     #111318;
+      --bg-card:        #16191f;
+      --bg-card-hover:  #1c2029;
+      --border:         rgba(255,255,255,0.07);
+      --border-active:  rgba(99,102,241,0.6);
+      --accent:         #6366f1;
+      --accent-glow:    rgba(99,102,241,0.35);
+      --accent-2:       #a78bfa;
+      --success:        #34d399;
+      --error:          #f87171;
+      --warning:        #fbbf24;
+      --text-primary:   #f1f5f9;
+      --text-secondary: #94a3b8;
+      --text-muted:     #475569;
+      --radius-sm:      8px;
+      --radius-md:      14px;
+      --radius-lg:      20px;
+      --radius-xl:      28px;
+      --shadow-glow:    0 0 40px rgba(99,102,241,0.15);
+      --shadow-card:    0 4px 24px rgba(0,0,0,0.4);
+      --transition:     0.22s cubic-bezier(0.4,0,0.2,1);
+    }
+
+    /* ─── Reset & Base ──────────────────────────────────────────── */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    html { scroll-behavior: smooth; }
+    body {
+      font-family: 'Inter', system-ui, sans-serif;
+      background: var(--bg-base);
+      color: var(--text-primary);
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+
+    /* ─── Animated Background ───────────────────────────────────── */
+    .bg-mesh {
+      position: fixed; inset: 0; z-index: 0; pointer-events: none;
+      background:
+        radial-gradient(ellipse 80% 50% at 20% -10%, rgba(99,102,241,0.12) 0%, transparent 60%),
+        radial-gradient(ellipse 60% 40% at 80% 110%, rgba(167,139,250,0.08) 0%, transparent 50%),
+        radial-gradient(ellipse 40% 30% at 50% 50%, rgba(99,102,241,0.04) 0%, transparent 70%);
+    }
+    .bg-grid {
+      position: fixed; inset: 0; z-index: 0; pointer-events: none;
+      background-image:
+        linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px);
+      background-size: 40px 40px;
+      mask-image: radial-gradient(ellipse 80% 60% at 50% 0%, black 20%, transparent 80%);
+    }
+
+    /* ─── Layout ────────────────────────────────────────────────── */
+    .page-wrapper {
+      position: relative; z-index: 1;
+      max-width: 860px;
+      margin: 0 auto;
+      padding: 48px 24px 80px;
+    }
+
+    /* ─── Header ────────────────────────────────────────────────── */
+    .header {
+      text-align: center;
+      margin-bottom: 52px;
+    }
+    .header-badge {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: rgba(99,102,241,0.12);
+      border: 1px solid rgba(99,102,241,0.25);
+      border-radius: 100px;
+      padding: 6px 16px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--accent-2);
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 24px;
+    }
+    .header-badge::before {
+      content: '';
+      width: 7px; height: 7px;
+      border-radius: 50%;
+      background: var(--success);
+      box-shadow: 0 0 8px var(--success);
+      animation: pulse-dot 2s ease-in-out infinite;
+    }
+    @keyframes pulse-dot {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50%       { opacity: 0.6; transform: scale(0.8); }
+    }
+    .header h1 {
+      font-size: clamp(2rem, 5vw, 3rem);
+      font-weight: 800;
+      letter-spacing: -0.03em;
+      line-height: 1.1;
+      background: linear-gradient(135deg, #fff 0%, var(--accent-2) 60%, var(--accent) 100%);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      background-clip: text;
+      margin-bottom: 16px;
+    }
+    .header p {
+      font-size: 1rem;
+      color: var(--text-secondary);
+      max-width: 480px;
+      margin: 0 auto;
+      line-height: 1.65;
+    }
+
+    /* ─── Feature Pills ─────────────────────────────────────────── */
+    .features {
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 10px;
+      margin-top: 24px;
+    }
+    .feature-pill {
+      display: inline-flex; align-items: center; gap: 6px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 100px;
+      padding: 6px 14px;
+      font-size: 12px;
+      color: var(--text-secondary);
+      font-weight: 500;
+    }
+    .feature-pill .icon { font-size: 14px; }
+
+    /* ─── Upload Card ───────────────────────────────────────────── */
+    .upload-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xl);
+      padding: 40px;
+      box-shadow: var(--shadow-card);
+      transition: border-color var(--transition), box-shadow var(--transition);
+      margin-bottom: 32px;
+    }
+    .upload-card:hover {
+      border-color: rgba(99,102,241,0.2);
+      box-shadow: var(--shadow-card), var(--shadow-glow);
+    }
+
+    /* ─── Drop Zone ─────────────────────────────────────────────── */
+    .drop-zone {
+      border: 2px dashed var(--border);
+      border-radius: var(--radius-lg);
+      padding: 48px 32px;
+      text-align: center;
+      cursor: pointer;
+      transition: all var(--transition);
+      position: relative;
+      overflow: hidden;
+    }
+    .drop-zone::before {
+      content: '';
+      position: absolute; inset: 0;
+      background: radial-gradient(ellipse at center, rgba(99,102,241,0.06) 0%, transparent 70%);
+      opacity: 0;
+      transition: opacity var(--transition);
+    }
+    .drop-zone:hover, .drop-zone.drag-over {
+      border-color: var(--accent);
+      background: rgba(99,102,241,0.04);
+    }
+    .drop-zone:hover::before, .drop-zone.drag-over::before { opacity: 1; }
+    .drop-zone.drag-over { border-style: solid; }
+
+    .drop-zone-icon {
+      width: 64px; height: 64px;
+      background: linear-gradient(135deg, rgba(99,102,241,0.2), rgba(167,139,250,0.1));
+      border: 1px solid rgba(99,102,241,0.3);
+      border-radius: var(--radius-md);
+      display: flex; align-items: center; justify-content: center;
+      font-size: 28px;
+      margin: 0 auto 20px;
+      transition: transform var(--transition);
+    }
+    .drop-zone:hover .drop-zone-icon { transform: scale(1.05) translateY(-2px); }
+
+    .drop-zone h3 {
+      font-size: 1.05rem;
+      font-weight: 600;
+      color: var(--text-primary);
+      margin-bottom: 8px;
+    }
+    .drop-zone p {
+      font-size: 0.875rem;
+      color: var(--text-muted);
+      margin-bottom: 20px;
+    }
+
+    #fileInput { display: none; }
+
+    .btn-browse {
+      display: inline-flex; align-items: center; gap: 8px;
+      background: rgba(99,102,241,0.15);
+      border: 1px solid rgba(99,102,241,0.35);
+      color: var(--accent-2);
+      border-radius: var(--radius-sm);
+      padding: 10px 20px;
+      font-size: 0.875rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all var(--transition);
+    }
+    .btn-browse:hover {
+      background: rgba(99,102,241,0.25);
+      border-color: var(--accent);
+      transform: translateY(-1px);
+    }
+
+    /* ─── File Preview ──────────────────────────────────────────── */
+    .file-preview {
+      display: none;
+      align-items: center;
+      gap: 16px;
+      margin-top: 20px;
+      padding: 16px;
+      background: var(--bg-surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+    }
+    .file-preview.visible { display: flex; }
+    .file-preview-thumb {
+      width: 52px; height: 52px;
+      border-radius: var(--radius-sm);
+      object-fit: cover;
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .file-preview-info { flex: 1; min-width: 0; }
+    .file-preview-name {
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .file-preview-meta {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      margin-top: 3px;
+    }
+    .btn-clear {
+      background: none;
+      border: none;
+      color: var(--text-muted);
+      cursor: pointer;
+      font-size: 18px;
+      padding: 4px;
+      border-radius: 4px;
+      transition: color var(--transition);
+      flex-shrink: 0;
+    }
+    .btn-clear:hover { color: var(--error); }
+
+    /* ─── Submit Button ─────────────────────────────────────────── */
+    .btn-submit {
+      width: 100%;
+      margin-top: 24px;
+      display: flex; align-items: center; justify-content: center; gap: 10px;
+      background: linear-gradient(135deg, var(--accent), #7c3aed);
+      color: #fff;
+      border: none;
+      border-radius: var(--radius-md);
+      padding: 16px 32px;
+      font-size: 1rem;
+      font-weight: 700;
+      letter-spacing: 0.01em;
+      cursor: pointer;
+      transition: all var(--transition);
+      position: relative;
+      overflow: hidden;
+    }
+    .btn-submit::after {
+      content: '';
+      position: absolute; inset: 0;
+      background: linear-gradient(135deg, rgba(255,255,255,0.1), transparent);
+      opacity: 0;
+      transition: opacity var(--transition);
+    }
+    .btn-submit:hover:not(:disabled)::after { opacity: 1; }
+    .btn-submit:hover:not(:disabled) {
+      transform: translateY(-2px);
+      box-shadow: 0 8px 30px rgba(99,102,241,0.4);
+    }
+    .btn-submit:active:not(:disabled) { transform: translateY(0); }
+    .btn-submit:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .btn-submit .spinner {
+      width: 18px; height: 18px;
+      border: 2px solid rgba(255,255,255,0.3);
+      border-top-color: #fff;
+      border-radius: 50%;
+      animation: spin 0.75s linear infinite;
+      display: none;
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    .btn-submit.loading .spinner { display: block; }
+    .btn-submit.loading .btn-label { display: none; }
+
+    /* ─── Status Banner ─────────────────────────────────────────── */
+    #statusBanner {
+      display: none;
+      align-items: center; gap: 12px;
+      padding: 16px 20px;
+      border-radius: var(--radius-md);
+      font-size: 0.875rem;
+      font-weight: 500;
+      margin-bottom: 32px;
+      animation: slide-down 0.3s ease;
+    }
+    @keyframes slide-down {
+      from { opacity: 0; transform: translateY(-8px); }
+      to   { opacity: 1; transform: translateY(0); }
+    }
+    #statusBanner.visible { display: flex; }
+    #statusBanner.success {
+      background: rgba(52,211,153,0.08);
+      border: 1px solid rgba(52,211,153,0.25);
+      color: var(--success);
+    }
+    #statusBanner.error {
+      background: rgba(248,113,113,0.08);
+      border: 1px solid rgba(248,113,113,0.25);
+      color: var(--error);
+    }
+    #statusBanner.warning {
+      background: rgba(251,191,36,0.08);
+      border: 1px solid rgba(251,191,36,0.25);
+      color: var(--warning);
+    }
+    .status-icon { font-size: 18px; flex-shrink: 0; }
+    .status-text { flex: 1; }
+
+    /* ─── Processing Indicator ──────────────────────────────────── */
+    #processingState {
+      display: none;
+      text-align: center;
+      padding: 40px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-xl);
+      margin-bottom: 32px;
+    }
+    #processingState.visible { display: block; }
+    .processing-ring {
+      width: 60px; height: 60px;
+      border: 3px solid rgba(99,102,241,0.2);
+      border-top-color: var(--accent);
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+      margin: 0 auto 20px;
+    }
+    #processingState h3 {
+      font-size: 1rem;
+      font-weight: 600;
+      color: var(--text-primary);
+      margin-bottom: 8px;
+    }
+    #processingState p {
+      font-size: 0.875rem;
+      color: var(--text-secondary);
+    }
+    .processing-steps {
+      display: flex;
+      justify-content: center;
+      gap: 24px;
+      margin-top: 24px;
+    }
+    .processing-step {
+      display: flex; flex-direction: column; align-items: center; gap: 8px;
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+    .processing-step .step-dot {
+      width: 8px; height: 8px;
+      border-radius: 50%;
+      background: var(--border);
+      transition: background var(--transition), box-shadow var(--transition);
+    }
+    .processing-step.active .step-dot {
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent-glow);
+      animation: pulse-dot 1s ease-in-out infinite;
+    }
+
+    /* ─── Results Grid ──────────────────────────────────────────── */
+    #resultsSection { display: none; }
+    #resultsSection.visible { display: block; }
+
+    .results-header {
+      display: flex; align-items: center; justify-content: space-between;
+      margin-bottom: 24px;
+      flex-wrap: wrap; gap: 12px;
+    }
+    .results-header h2 {
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+    .email-badge {
+      display: inline-flex; align-items: center; gap: 6px;
+      padding: 6px 14px;
+      border-radius: 100px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .email-badge.sent {
+      background: rgba(52,211,153,0.1);
+      border: 1px solid rgba(52,211,153,0.3);
+      color: var(--success);
+    }
+    .email-badge.failed {
+      background: rgba(248,113,113,0.1);
+      border: 1px solid rgba(248,113,113,0.3);
+      color: var(--error);
+    }
+
+    .results-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+      gap: 20px;
+    }
+
+    .result-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      transition: all var(--transition);
+      animation: card-in 0.4s ease both;
+    }
+    .result-card:nth-child(1) { animation-delay: 0.05s; }
+    .result-card:nth-child(2) { animation-delay: 0.12s; }
+    .result-card:nth-child(3) { animation-delay: 0.19s; }
+    @keyframes card-in {
+      from { opacity: 0; transform: translateY(16px) scale(0.97); }
+      to   { opacity: 1; transform: translateY(0)   scale(1);    }
+    }
+    .result-card:hover {
+      border-color: rgba(99,102,241,0.3);
+      box-shadow: 0 8px 32px rgba(0,0,0,0.4), 0 0 0 1px rgba(99,102,241,0.08);
+      transform: translateY(-3px);
+    }
+
+    .result-image-wrap {
+      aspect-ratio: 1;
+      background: #fff;
+      display: flex; align-items: center; justify-content: center;
+      overflow: hidden;
+      position: relative;
+    }
+    .result-image-wrap img {
+      width: 100%; height: 100%;
+      object-fit: contain;
+      padding: 12px;
+      transition: transform var(--transition);
+    }
+    .result-card:hover .result-image-wrap img { transform: scale(1.04); }
+
+    .result-image-wrap .img-overlay {
+      position: absolute; inset: 0;
+      background: rgba(0,0,0,0.5);
+      display: flex; align-items: center; justify-content: center;
+      opacity: 0;
+      transition: opacity var(--transition);
+      backdrop-filter: blur(2px);
+    }
+    .result-card:hover .img-overlay { opacity: 1; }
+    .img-overlay-text {
+      color: #fff;
+      font-size: 0.8rem;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+    }
+
+    .result-meta {
+      padding: 16px;
+    }
+    .result-label {
+      font-size: 0.9rem;
+      font-weight: 700;
+      color: var(--text-primary);
+      text-transform: capitalize;
+      margin-bottom: 4px;
+    }
+    .result-desc {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      line-height: 1.5;
+      margin-bottom: 14px;
+    }
+    .btn-download {
+      display: flex; align-items: center; justify-content: center; gap: 7px;
+      width: 100%;
+      padding: 9px 16px;
+      background: rgba(99,102,241,0.1);
+      border: 1px solid rgba(99,102,241,0.2);
+      border-radius: var(--radius-sm);
+      color: var(--accent-2);
+      font-size: 0.8rem;
+      font-weight: 600;
+      text-decoration: none;
+      transition: all var(--transition);
+      cursor: pointer;
+    }
+    .btn-download:hover {
+      background: rgba(99,102,241,0.2);
+      border-color: var(--accent);
+      transform: translateY(-1px);
+    }
+
+    /* ─── Process Again ─────────────────────────────────────────── */
+    .btn-again {
+      display: flex; align-items: center; justify-content: center; gap: 8px;
+      margin: 32px auto 0;
+      padding: 12px 28px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius-md);
+      color: var(--text-secondary);
+      font-size: 0.875rem;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all var(--transition);
+    }
+    .btn-again:hover {
+      border-color: rgba(99,102,241,0.4);
+      color: var(--text-primary);
+      background: var(--bg-card-hover);
+    }
+
+    /* ─── Footer ────────────────────────────────────────────────── */
+    footer {
+      text-align: center;
+      margin-top: 64px;
+      padding-top: 32px;
+      border-top: 1px solid var(--border);
+      font-size: 0.8rem;
+      color: var(--text-muted);
+    }
+    footer a { color: var(--accent-2); text-decoration: none; }
+    footer a:hover { text-decoration: underline; }
+
+    /* ─── Responsive ────────────────────────────────────────────── */
+    @media (max-width: 600px) {
+      .upload-card { padding: 24px 20px; }
+      .drop-zone { padding: 32px 16px; }
+      .results-grid { grid-template-columns: 1fr 1fr; }
+      .processing-steps { gap: 14px; }
+    }
+    @media (max-width: 420px) {
+      .results-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+
+<div class="bg-mesh"></div>
+<div class="bg-grid"></div>
+
+<div class="page-wrapper">
+
+  <!-- ── Header ── -->
+  <header class="header">
+    <div class="header-badge">CV Transformation Studio</div>
+    <h1>Logo Processor</h1>
+    <p>Upload your logo and receive three computer vision variants — silhouette, edge border, and grayscale — delivered straight to your inbox.</p>
+    <div class="features">
+      <span class="feature-pill"><span class="icon">🎭</span> Silhouette</span>
+      <span class="feature-pill"><span class="icon">✏️</span> Border/Edge</span>
+      <span class="feature-pill"><span class="icon">🩶</span> Grayscale</span>
+      <span class="feature-pill"><span class="icon">📧</span> Auto Email</span>
+      <span class="feature-pill"><span class="icon">⚡</span> OpenCV Powered</span>
+    </div>
+  </header>
+
+  <!-- ── Upload Card ── -->
+  <div class="upload-card" id="uploadSection">
+    <div
+      class="drop-zone"
+      id="dropZone"
+      role="button"
+      tabindex="0"
+      aria-label="Click or drag to upload an image"
+    >
+      <div class="drop-zone-icon">🖼️</div>
+      <h3>Drop your logo here</h3>
+      <p>PNG or JPEG · max 5 MB</p>
+      <label for="fileInput" class="btn-browse" role="button">
+        Browse Files
+      </label>
+      <input
+        type="file"
+        id="fileInput"
+        accept=".png,.jpg,.jpeg,image/png,image/jpeg"
+        aria-label="Upload logo file"
+      />
+    </div>
+
+    <div class="file-preview" id="filePreview">
+      <img id="previewThumb" class="file-preview-thumb" src="" alt="Preview" />
+      <div class="file-preview-info">
+        <div class="file-preview-name" id="previewName">filename.png</div>
+        <div class="file-preview-meta" id="previewMeta">0 KB · PNG</div>
+      </div>
+      <button class="btn-clear" id="clearBtn" aria-label="Remove file" title="Remove file">✕</button>
+    </div>
+
+    <button class="btn-submit" id="submitBtn" disabled>
+      <div class="spinner"></div>
+      <span class="btn-label">✨ Process Logo</span>
+    </button>
+  </div>
+
+  <!-- ── Status Banner ── -->
+  <div id="statusBanner" role="alert">
+    <span class="status-icon" id="statusIcon"></span>
+    <span class="status-text" id="statusText"></span>
+  </div>
+
+  <!-- ── Processing State ── -->
+  <div id="processingState">
+    <div class="processing-ring"></div>
+    <h3>Processing your logo…</h3>
+    <p>Running computer vision transformations</p>
+    <div class="processing-steps">
+      <div class="processing-step active" id="step1">
+        <div class="step-dot"></div>
+        <span>Decoding</span>
+      </div>
+      <div class="processing-step" id="step2">
+        <div class="step-dot"></div>
+        <span>Silhouette</span>
+      </div>
+      <div class="processing-step" id="step3">
+        <div class="step-dot"></div>
+        <span>Border</span>
+      </div>
+      <div class="processing-step" id="step4">
+        <div class="step-dot"></div>
+        <span>Grayscale</span>
+      </div>
+      <div class="processing-step" id="step5">
+        <div class="step-dot"></div>
+        <span>Emailing</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Results ── -->
+  <section id="resultsSection" aria-label="Processing results">
+    <div class="results-header">
+      <h2>✅ Results Ready</h2>
+      <span class="email-badge" id="emailBadge">— email —</span>
+    </div>
+
+    <div class="results-grid" id="resultsGrid">
+      <!-- Cards injected by JS -->
+    </div>
+
+    <button class="btn-again" id="processAgainBtn">↩ Process Another Image</button>
+  </section>
+
+</div>
+
+<!-- ── Footer ── -->
+<footer>
+  <p>Logo Processor · Powered by <a href="https://fastapi.tiangolo.com" target="_blank" rel="noopener">FastAPI</a> + <a href="https://opencv.org" target="_blank" rel="noopener">OpenCV</a> · <a href="/docs" target="_blank">API Docs</a></p>
+</footer>
+
+<script>
+  // ── DOM refs ──────────────────────────────────────────────────────────────
+  const dropZone        = document.getElementById('dropZone');
+  const fileInput       = document.getElementById('fileInput');
+  const filePreview     = document.getElementById('filePreview');
+  const previewThumb    = document.getElementById('previewThumb');
+  const previewName     = document.getElementById('previewName');
+  const previewMeta     = document.getElementById('previewMeta');
+  const clearBtn        = document.getElementById('clearBtn');
+  const submitBtn       = document.getElementById('submitBtn');
+  const statusBanner    = document.getElementById('statusBanner');
+  const statusIcon      = document.getElementById('statusIcon');
+  const statusText      = document.getElementById('statusText');
+  const processingState = document.getElementById('processingState');
+  const resultsSection  = document.getElementById('resultsSection');
+  const resultsGrid     = document.getElementById('resultsGrid');
+  const emailBadge      = document.getElementById('emailBadge');
+  const processAgainBtn = document.getElementById('processAgainBtn');
+
+  const stepEls = [1,2,3,4,5].map(n => document.getElementById('step' + n));
+
+  let selectedFile = null;
+
+  // ── File helpers ──────────────────────────────────────────────────────────
+  function formatBytes(bytes) {
+    if (bytes < 1024)       return bytes + ' B';
+    if (bytes < 1048576)    return (bytes / 1024).toFixed(1)   + ' KB';
+    return                         (bytes / 1048576).toFixed(2) + ' MB';
+  }
+
+  function getMimeLabel(type) {
+    return type === 'image/png' ? 'PNG' : 'JPEG';
+  }
+
+  function showFile(file) {
+    selectedFile = file;
+    previewName.textContent = file.name;
+    previewMeta.textContent = `${formatBytes(file.size)} · ${getMimeLabel(file.type)}`;
+
+    const reader = new FileReader();
+    reader.onload = e => { previewThumb.src = e.target.result; };
+    reader.readAsDataURL(file);
+
+    filePreview.classList.add('visible');
+    submitBtn.disabled = false;
+    hideStatus();
+  }
+
+  function clearFile() {
+    selectedFile = null;
+    fileInput.value = '';
+    filePreview.classList.remove('visible');
+    previewThumb.src = '';
+    submitBtn.disabled = true;
+    hideStatus();
+  }
+
+  // ── Status helpers ─────────────────────────────────────────────────────────
+  function showStatus(type, icon, message) {
+    statusBanner.className = `visible ${type}`;
+    statusIcon.textContent = icon;
+    statusText.textContent = message;
+  }
+  function hideStatus() {
+    statusBanner.className = '';
+  }
+
+  // ── Drop zone ─────────────────────────────────────────────────────────────
+  dropZone.addEventListener('click', e => {
+    if (e.target === clearBtn) return;
+    fileInput.click();
+  });
+  dropZone.addEventListener('keydown', e => {
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); }
+  });
+
+  ['dragover', 'dragenter'].forEach(evt =>
+    dropZone.addEventListener(evt, e => {
+      e.preventDefault();
+      dropZone.classList.add('drag-over');
+    })
+  );
+  ['dragleave', 'dragend', 'drop'].forEach(evt =>
+    dropZone.addEventListener(evt, () => dropZone.classList.remove('drag-over'))
+  );
+  dropZone.addEventListener('drop', e => {
+    e.preventDefault();
+    const file = e.dataTransfer.files[0];
+    if (file) handleFileSelect(file);
+  });
+
+  fileInput.addEventListener('change', () => {
+    if (fileInput.files[0]) handleFileSelect(fileInput.files[0]);
+  });
+
+  clearBtn.addEventListener('click', e => { e.stopPropagation(); clearFile(); });
+
+  function handleFileSelect(file) {
+    const allowedTypes = ['image/png', 'image/jpeg'];
+    if (!allowedTypes.includes(file.type)) {
+      showStatus('error', '❌', 'Invalid file type. Please upload a PNG or JPEG image.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      showStatus('error', '❌', `File too large (${formatBytes(file.size)}). Maximum size is 5 MB.`);
+      return;
+    }
+    showFile(file);
+  }
+
+  // ── Processing step animation ──────────────────────────────────────────────
+  let stepInterval = null;
+  function startStepAnimation() {
+    let current = 0;
+    stepEls.forEach(el => el.classList.remove('active'));
+    stepEls[0].classList.add('active');
+    stepInterval = setInterval(() => {
+      stepEls[current].classList.remove('active');
+      current = (current + 1) % stepEls.length;
+      stepEls[current].classList.add('active');
+    }, 900);
+  }
+  function stopStepAnimation() {
+    clearInterval(stepInterval);
+    stepEls.forEach(el => el.classList.remove('active'));
+  }
+
+  // ── Submit ────────────────────────────────────────────────────────────────
+  submitBtn.addEventListener('click', handleSubmit);
+
+  async function handleSubmit() {
+    if (!selectedFile) return;
+
+    // UI → loading state
+    submitBtn.classList.add('loading');
+    submitBtn.disabled = true;
+    hideStatus();
+    resultsSection.classList.remove('visible');
+    processingState.classList.add('visible');
+    startStepAnimation();
+
+    const formData = new FormData();
+    formData.append('file', selectedFile);
+
+    try {
+      const response = await fetch('/process', {
+        method: 'POST',
+        body: formData,
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.detail || `Server error ${response.status}`);
+      }
+
+      stopStepAnimation();
+      processingState.classList.remove('visible');
+      renderResults(data);
+
+    } catch (err) {
+      stopStepAnimation();
+      processingState.classList.remove('visible');
+      showStatus('error', '❌', err.message || 'An unexpected error occurred. Please try again.');
+    } finally {
+      submitBtn.classList.remove('loading');
+      submitBtn.disabled = false;
+    }
+  }
+
+  // ── Render results ─────────────────────────────────────────────────────────
+  const RESULT_META = {
+    silhouette: {
+      label: 'Silhouette',
+      desc:  'Solid filled black shape on white background — no internal detail.',
+      emoji: '🎭',
+    },
+    border: {
+      label: 'Border / Edge',
+      desc:  'Outline strokes only — all filled areas removed.',
+      emoji: '✏️',
+    },
+    grayscale: {
+      label: 'Grayscale',
+      desc:  'Desaturated version of the original logo.',
+      emoji: '🩶',
+    },
+  };
+
+  function renderResults(data) {
+    const { job_id, email_status } = data;
+
+    // Email badge
+    const emailSent = email_status === 'sent';
+    emailBadge.className = `email-badge ${emailSent ? 'sent' : 'failed'}`;
+    emailBadge.textContent = emailSent ? '📧 Email sent' : '📧 Email failed';
+
+    if (!emailSent) {
+      showStatus('warning', '⚠️', `Results generated. Email delivery: ${email_status}`);
+    }
+
+    // Build result cards
+    resultsGrid.innerHTML = '';
+    ['silhouette', 'border', 'grayscale'].forEach(key => {
+      const meta    = RESULT_META[key];
+      const imgUrl  = `/outputs/${job_id}/${key}.png`;
+      const dlName  = `${key}.png`;
+
+      const card = document.createElement('div');
+      card.className = 'result-card';
+      card.innerHTML = `
+        <div class="result-image-wrap">
+          <img
+            src="${imgUrl}"
+            alt="${meta.label} result"
+            loading="lazy"
+            id="result-img-${key}"
+          />
+          <div class="img-overlay">
+            <span class="img-overlay-text">${meta.emoji} ${meta.label}</span>
+          </div>
+        </div>
+        <div class="result-meta">
+          <div class="result-label">${meta.emoji} ${meta.label}</div>
+          <div class="result-desc">${meta.desc}</div>
+          <a
+            class="btn-download"
+            href="${imgUrl}"
+            download="${dlName}"
+            id="dl-${key}"
+            aria-label="Download ${meta.label} image"
+          >
+            ⬇ Download ${meta.label}
+          </a>
+        </div>
+      `;
+      resultsGrid.appendChild(card);
+    });
+
+    resultsSection.classList.add('visible');
+    resultsSection.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  // ── Process again ──────────────────────────────────────────────────────────
+  processAgainBtn.addEventListener('click', () => {
+    clearFile();
+    resultsSection.classList.remove('visible');
+    hideStatus();
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  });
+</script>
+
+</body>
+</html>
